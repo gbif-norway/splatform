@@ -1,45 +1,115 @@
-import { useState, useEffect } from 'react';
-import { LLMService, type LLMModel } from '../services/llm';
+import { useState, useEffect, useCallback, useRef } from 'react';
+import {
+    BUILT_IN_PROVIDERS,
+    LLMService,
+    createOpenAICompatibleProvider,
+    isLocalEndpoint,
+    normalizeBaseUrl,
+    type LLMModel,
+} from '../services/llm';
 import { useSettings } from './useSettings';
+
+export interface ProviderOption {
+    id: string;
+    name: string;
+    isCustom: boolean;
+    isLocal?: boolean;
+}
 
 export function useModels() {
     const { settings } = useSettings();
     const [models, setModels] = useState<LLMModel[]>([]);
+    const [providers, setProviders] = useState<ProviderOption[]>([]);
     const [loading, setLoading] = useState(false);
+    const requestIdRef = useRef(0);
 
-    const fetchModels = async () => {
+    const customProvidersKey = JSON.stringify(settings.customProviders || []);
+
+    const fetchModels = useCallback(async () => {
+        const requestId = ++requestIdRef.current;
         setLoading(true);
         try {
-            const providers = ['openai', 'gemini', 'anthropic', 'xai'];
-            // eslint-disable-next-line @typescript-eslint/no-explicit-any
-            const all: LLMModel[] = [];
+            const cleanProxy = settings.proxyUrl?.trim().replace(/\/+$/, '') || undefined;
+            const allModels: LLMModel[] = [];
+            const availableProviders: ProviderOption[] = [];
 
-            await Promise.all(providers.map(async (p) => {
-                try {
-                    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-                    const key = (settings as any)[`${p}Key`];
-                    // If no key, basic static list usually returned immediately by provider.
-                    const provider = LLMService.getProvider(p);
-                    const pModels = await provider.listModels(key, settings.proxyUrl);
-                    all.push(...pModels);
-                } catch (err) {
-                    console.warn(`Failed to list models for ${p}`, err);
-                    // Could optionally push defaults here if provider.listModels throws instead of returning defaults
+            const builtInResults = await Promise.all(
+                BUILT_IN_PROVIDERS.map(async (bp) => {
+                    try {
+                        const key = settings[bp.keyField];
+                        const provider = LLMService.getProvider(bp.id);
+                        const pModels = await provider.listModels(key, cleanProxy);
+                        return { bp, pModels };
+                    } catch (err) {
+                        console.warn(`Failed to list models for ${bp.id}`, err);
+                        return { bp, pModels: [] as LLMModel[] };
+                    }
+                })
+            );
+
+            for (const { bp, pModels } of builtInResults) {
+                if (pModels.length > 0) {
+                    availableProviders.push({
+                        id: bp.id,
+                        name: bp.name,
+                        isCustom: false,
+                    });
+                    allModels.push(...pModels);
                 }
-            }));
+            }
 
-            setModels(all);
+            const configuredCustom = (settings.customProviders || []).filter(
+                (cp) => Boolean(normalizeBaseUrl(cp.baseUrl))
+            );
+
+            const customResults = await Promise.all(
+                configuredCustom.map(async (cp) => {
+                    try {
+                        const provider = createOpenAICompatibleProvider(cp);
+                        const effectiveProxy = cp.useProxy ? cleanProxy : undefined;
+                        const pModels = await provider.listModels(cp.apiKey || '', effectiveProxy, false);
+                        return { cp, pModels };
+                    } catch (err) {
+                        console.warn(`Failed to list models for custom provider ${cp.name || cp.id}`, err);
+                        return { cp, pModels: [] as LLMModel[] };
+                    }
+                })
+            );
+
+            for (const { cp, pModels } of customResults) {
+                availableProviders.push({
+                    id: cp.id,
+                    name: cp.name.trim() || cp.id,
+                    isCustom: true,
+                    isLocal: isLocalEndpoint(cp.baseUrl),
+                });
+                allModels.push(...pModels);
+            }
+
+            if (requestId === requestIdRef.current) {
+                setModels(allModels);
+                setProviders(availableProviders);
+            }
         } catch (e) {
-            console.error("Failed to fetch models", e);
+            console.error('Failed to fetch models', e);
         } finally {
-            setLoading(false);
+            if (requestId === requestIdRef.current) {
+                setLoading(false);
+            }
         }
-    };
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [
+        settings.openaiKey,
+        settings.geminiKey,
+        settings.anthropicKey,
+        settings.xaiKey,
+        settings.proxyUrl,
+        customProvidersKey,
+    ]);
 
     useEffect(() => {
         fetchModels();
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [settings.openaiKey, settings.geminiKey, settings.anthropicKey, settings.xaiKey, settings.proxyUrl]);
+    }, [fetchModels]);
 
-    return { models, refreshModels: fetchModels, loading };
+    return { models, providers, refreshModels: fetchModels, loading };
 }

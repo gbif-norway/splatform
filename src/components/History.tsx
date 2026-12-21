@@ -1,4 +1,6 @@
 import { StorageService, type TranscribedItem } from '../services/storage';
+import { LLMService, parseProviderModelRef } from '../services/llm';
+import { useSettings } from '../hooks/useSettings';
 import { Clock, Trash2, ArrowRight, Download } from 'lucide-react';
 import { useState, useEffect } from 'react';
 import { exportToTxt } from '../utils/export';
@@ -11,6 +13,13 @@ interface HistoryProps {
 
 export function History({ onLoadItem, refreshTrigger }: HistoryProps) {
     const [items, setItems] = useState<TranscribedItem[]>([]);
+    const { settings } = useSettings();
+
+    const formatProviderLabel = (ref: string) => {
+        const { provider, model } = parseProviderModelRef(ref);
+        const name = LLMService.getProviderDisplayName(provider, settings.customProviders);
+        return model ? `${name}/${model}` : name;
+    };
 
     useEffect(() => {
         setItems(StorageService.getHistory());
@@ -57,8 +66,13 @@ export function History({ onLoadItem, refreshTrigger }: HistoryProps) {
                                 )}>{item.mode}</span>
                             )}
                         </div>
-                        <div className="flex gap-2">
-                            <span className="text-xs bg-surface-hover px-1.5 py-0.5 rounded text-primary">{item.provider1}</span>
+                        <div className="flex gap-2 items-center min-w-0">
+                            <span
+                                className="text-xs bg-surface-hover px-1.5 py-0.5 rounded text-primary max-w-[140px] truncate"
+                                title={formatProviderLabel(item.provider1)}
+                            >
+                                {formatProviderLabel(item.provider1)}
+                            </span>
                             <button
                                 onClick={(e) => {
                                     e.stopPropagation();

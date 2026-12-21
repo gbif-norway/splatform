@@ -1,8 +1,9 @@
-import { Textarea, Label } from './ui-elements';
+import { useId, useRef } from 'react';
+import { Input, Textarea, Label, Button } from './ui-elements';
 import { Select, Card } from './ui-misc';
 import { useModels } from '../hooks/useModels';
 import { cn } from '../utils/cn';
-import { RotateCcw } from 'lucide-react';
+import { RotateCcw, RefreshCw, X } from 'lucide-react';
 
 interface PromptConfigProps {
     step: 1 | 2;
@@ -31,21 +32,37 @@ export function PromptConfig({
     onReset,
     compact = false
 }: PromptConfigProps) {
-    const { models } = useModels();
+    const { models, providers, refreshModels, loading } = useModels();
+    const modelListId = useId();
+    const modelInputRef = useRef<HTMLInputElement>(null);
 
-    // Filter available providers from model list
-    const providers = Array.from(new Set(models.map(m => m.provider)));
+    const activeProvider = providers.find((p) => p.id === selectedProvider);
+    const isCustomProvider = Boolean(activeProvider?.isCustom);
 
     // Filter models for selected provider
-    const filteredModels = models.filter(m => m.provider === selectedProvider);
+    const filteredModels = models.filter((m) => m.provider === selectedProvider);
 
-    // Set default model when provider changes if current model is invalid
+    // Set default model when provider changes
     const handleProviderChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
         const newProvider = e.target.value;
         setSelectedProvider(newProvider);
-        const firstModel = models.find(m => m.provider === newProvider);
-        if (firstModel) setSelectedModel(firstModel.id);
+        const firstModel = models.find((m) => m.provider === newProvider);
+        setSelectedModel(firstModel ? firstModel.id : '');
     };
+
+    const handleClearCustomModel = () => {
+        setSelectedModel('');
+        modelInputRef.current?.focus();
+    };
+
+    const hasMissingSelectedProvider = Boolean(
+        selectedProvider && !providers.some((p) => p.id === selectedProvider)
+    );
+    const hasMissingSelectedModel = Boolean(
+        !isCustomProvider &&
+        selectedModel &&
+        !filteredModels.some((m) => m.id === selectedModel)
+    );
 
     return (
         <Card className={cn(
@@ -53,34 +70,102 @@ export function PromptConfig({
             step === 1 ? "border-l-primary" : "border-l-accent",
             compact ? "p-3 space-y-2" : "p-4"
         )}>
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-2">
                 <h3 className={cn("font-semibold text-foreground", compact ? "text-sm" : "text-lg")}>
                     Step {step}: {step === 1 ? 'Transcription' : 'Standardization'}
                 </h3>
-                <div className="flex gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                     <Select
+                        aria-label={`Step ${step} provider`}
                         value={selectedProvider}
                         onChange={handleProviderChange}
-                        className={cn(compact ? "w-24 text-xs" : "w-32")}
+                        className={cn(compact ? "w-32 text-xs pr-7" : "w-40 pr-8")}
                     >
                         {providers.length === 0 && <option value="" disabled>No configured providers</option>}
-                        {providers.map(p => (
-                            <option key={p} value={p}>{p.toUpperCase()}</option>
+                        {hasMissingSelectedProvider && (
+                            <option value={selectedProvider}>{selectedProvider}</option>
+                        )}
+                        {providers.map((p) => (
+                            <option key={p.id} value={p.id}>
+                                {p.name}
+                            </option>
                         ))}
                     </Select>
-                    <Select
-                        value={selectedModel}
-                        onChange={(e) => setSelectedModel(e.target.value)}
-                        className={cn(compact ? "w-32 text-xs" : "w-48")}
-                    >
-                        {filteredModels.length === 0 ? (
-                            <option value="">No models</option>
-                        ) : (
-                            filteredModels.map(m => (
-                                <option key={m.id} value={m.id}>{m.name}</option>
-                            ))
-                        )}
-                    </Select>
+
+                    {isCustomProvider ? (
+                        <div className="flex items-center gap-1">
+                            <div className="relative">
+                                <Input
+                                    ref={modelInputRef}
+                                    aria-label={`Step ${step} model`}
+                                    list={modelListId}
+                                    value={selectedModel}
+                                    onChange={(e) => setSelectedModel(e.target.value)}
+                                    placeholder={
+                                        filteredModels.length > 0
+                                            ? 'Select or type model ID...'
+                                            : 'Enter model ID...'
+                                    }
+                                    autoComplete="off"
+                                    autoCorrect="off"
+                                    autoCapitalize="none"
+                                    spellCheck={false}
+                                    className={cn(
+                                        compact ? "w-44 h-10 text-xs" : "w-56",
+                                        selectedModel ? "pr-7" : ""
+                                    )}
+                                />
+                                {selectedModel && (
+                                    <button
+                                        type="button"
+                                        onClick={handleClearCustomModel}
+                                        aria-label="Clear model to browse list"
+                                        title="Clear to browse available models"
+                                        className="absolute right-2 top-1/2 -translate-y-1/2 text-foreground-muted hover:text-foreground"
+                                    >
+                                        <X size={14} aria-hidden="true" />
+                                    </button>
+                                )}
+                                <datalist id={modelListId}>
+                                    {filteredModels.map((m) => (
+                                        <option key={m.id} value={m.id}>
+                                            {m.name !== m.id ? m.name : undefined}
+                                        </option>
+                                    ))}
+                                </datalist>
+                            </div>
+                            <Button
+                                type="button"
+                                variant="secondary"
+                                size="icon"
+                                onClick={refreshModels}
+                                disabled={loading}
+                                title="Refresh models from gateway"
+                                aria-label="Refresh models from gateway"
+                                className="h-10 w-9 shrink-0"
+                            >
+                                <RefreshCw size={14} className={cn(loading && "animate-spin")} aria-hidden="true" />
+                            </Button>
+                        </div>
+                    ) : (
+                        <Select
+                            aria-label={`Step ${step} model`}
+                            value={selectedModel}
+                            onChange={(e) => setSelectedModel(e.target.value)}
+                            className={cn(compact ? "w-36 text-xs pr-7" : "w-48 pr-8")}
+                        >
+                            {hasMissingSelectedModel && (
+                                <option value={selectedModel}>{selectedModel}</option>
+                            )}
+                            {filteredModels.length === 0 ? (
+                                <option value="">No models</option>
+                            ) : (
+                                filteredModels.map((m) => (
+                                    <option key={m.id} value={m.id}>{m.name}</option>
+                                ))
+                            )}
+                        </Select>
+                    )}
                 </div>
             </div>
 
@@ -90,6 +175,7 @@ export function PromptConfig({
                     {compact && <Label className="mb-0">Prompt</Label>}
                     {onReset && (
                         <button
+                            type="button"
                             onClick={onReset}
                             className="text-foreground-muted hover:text-primary transition-colors flex items-center gap-1 text-xs"
                             title="Reset to default prompt"

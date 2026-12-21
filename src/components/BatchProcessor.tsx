@@ -8,7 +8,7 @@ import { BarcodeService } from '../services/barcode';
 import { processImage } from '../utils/image';
 import { cn } from '../utils/cn';
 
-import { StorageService } from '../services/storage';
+import { StorageService, type AppSettings } from '../services/storage';
 import { robustJSONParse, type JSONParseStatus } from '../utils/json';
 import { pLimit, retryWithBackoff, processInChunks } from '../utils/async';
 import { PricingService } from '../services/llm/pricing';
@@ -65,7 +65,7 @@ interface BatchItem {
 }
 
 interface BatchProcessorProps {
-    settings: any;
+    settings: AppSettings;
     prompt1: string;
     provider1: string;
     model1: string;
@@ -75,10 +75,6 @@ interface BatchProcessorProps {
     model2: string;
     temp2: number;
     onShowErrorDetail?: (payload: { error: Error; context: ErrorContext }) => void;
-}
-
-function defaultModel(provider: string, model: string) {
-    return model || (provider === 'openai' ? 'gpt-4o' : provider === 'gemini' ? 'gemini-1.5-flash' : provider === 'anthropic' ? 'claude-3-5-sonnet-20240620' : 'grok-vision-beta');
 }
 
 export function BatchProcessor({
@@ -199,8 +195,8 @@ export function BatchProcessor({
 
         type FailPhase = 'resolving' | 'scanning' | 'transcribing' | 'standardizing';
         let phase: FailPhase = 'resolving';
-        const m1 = defaultModel(provider1, model1);
-        const m2 = defaultModel(provider2, model2);
+        const m1 = model1.trim() || LLMService.getDefaultModel(provider1, settings.customProviders);
+        const m2 = model2.trim() || LLMService.getDefaultModel(provider2, settings.customProviders);
 
         let imageUrl = item.originalInput;
         let gbifData: any = null;
@@ -249,17 +245,16 @@ export function BatchProcessor({
             // 2. Transcribe
             phase = 'transcribing';
             const tTranscribeStart = performance.now();
-            const p1Key = settings[`${provider1}Key`];
-            if (!p1Key) throw new Error(`Missing API Key for ${provider1}`);
+            const resolved1 = LLMService.resolveExecution(provider1, settings);
+            if (!resolved1.ok) throw new Error(resolved1.error);
+            if (!m1) throw new Error(`No model selected for Step 1 (${resolved1.value.displayName})`);
 
-            const provider1Inst = LLMService.getProvider(provider1);
-
-            const r1 = await retryWithBackoff(() => provider1Inst.generateTranscription(
-                p1Key,
+            const r1 = await retryWithBackoff(() => resolved1.value.provider.generateTranscription(
+                resolved1.value.apiKey,
                 m1,
                 base64Image,
                 prompt1,
-                settings.proxyUrl,
+                resolved1.value.proxyUrl,
                 { temperature: temp1 }
             ), 5, 2000, 2);
 
@@ -269,17 +264,16 @@ export function BatchProcessor({
             // 3. Standardize
             phase = 'standardizing';
             const tStandardizeStart = performance.now();
-            const p2Key = settings[`${provider2}Key`] || p1Key;
-            if (!p2Key && provider1 !== provider2) throw new Error(`Missing API Key for ${provider2}`);
+            const resolved2 = LLMService.resolveExecution(provider2, settings);
+            if (!resolved2.ok) throw new Error(resolved2.error);
+            if (!m2) throw new Error(`No model selected for Step 2 (${resolved2.value.displayName})`);
 
-            const provider2Inst = LLMService.getProvider(provider2);
-
-            const r2 = await retryWithBackoff(() => provider2Inst.standardizeText(
-                p2Key,
+            const r2 = await retryWithBackoff(() => resolved2.value.provider.standardizeText(
+                resolved2.value.apiKey,
                 m2,
                 r1.text,
                 prompt2,
-                settings.proxyUrl,
+                resolved2.value.proxyUrl,
                 { temperature: temp2 }
             ), 5, 2000, 2);
 
@@ -346,13 +340,13 @@ export function BatchProcessor({
             let stage = 'batch: resolving';
 
             if (phase === 'transcribing') {
-                errProvider = provider1;
-                errModel = m1;
+                errProvider = LLMService.getProviderDisplayName(provider1, settings.customProviders);
+                errModel = m1 || '—';
                 errPrompt = prompt1;
                 stage = 'transcription';
             } else if (phase === 'standardizing') {
-                errProvider = provider2;
-                errModel = m2;
+                errProvider = LLMService.getProviderDisplayName(provider2, settings.customProviders);
+                errModel = m2 || '—';
                 errPrompt = prompt2;
                 stage = 'standardization';
             } else if (phase === 'scanning') {

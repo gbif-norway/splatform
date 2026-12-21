@@ -16,6 +16,8 @@ const PRICING_URL = 'https://www.llm-prices.com/current-v1.json';
 const CACHE_KEY = 'llm_pricing_data';
 const CACHE_duration_MS = 24 * 60 * 60 * 1000; // 24 hours
 
+export const FREE_LOCAL_PRICE_ALIAS = '__free__';
+
 export class PricingService {
     private static prices: Map<string, ModelPrice> = new Map();
     private static isInitialized = false;
@@ -95,7 +97,10 @@ export class PricingService {
         }
 
         // 0. Check User Alias
-        let targetId = this.aliases.get(modelId) || modelId;
+        const targetId = this.aliases.get(modelId) || modelId;
+        if (targetId === FREE_LOCAL_PRICE_ALIAS) {
+            return 0;
+        }
 
         // 1. Try exact match
         let price = this.prices.get(targetId);
@@ -111,7 +116,7 @@ export class PricingService {
         }
 
         if (!price) {
-            console.error(`Pricing not found for model: ${modelId} (target: ${targetId})`);
+            console.warn(`Pricing not found for model: ${modelId} (target: ${targetId})`);
             return null;
         }
 

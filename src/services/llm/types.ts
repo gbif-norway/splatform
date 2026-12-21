@@ -1,11 +1,23 @@
+export type BuiltInProviderId = 'openai' | 'gemini' | 'anthropic' | 'xai';
+
+export interface CustomProviderConfig {
+    id: string;
+    name: string;
+    baseUrl: string;
+    apiKey: string;
+    models: string[];
+    useProxy: boolean;
+}
+
 export interface LLMModel {
     id: string;
     name: string;
-    provider: 'openai' | 'gemini' | 'anthropic' | 'xai';
+    provider: string;
 }
 
 export interface LLMOptions {
     temperature?: number;
+    maxTokens?: number;
 }
 
 export interface LLMProvider {
@@ -34,9 +46,11 @@ export interface LLMResponse {
 
 export class LLMError extends Error {
     public provider: string;
-    constructor(message: string, provider: string) {
+    public status?: number;
+    constructor(message: string, provider: string, status?: number) {
         super(message);
         this.name = 'LLMError';
         this.provider = provider;
+        this.status = status;
     }
 }

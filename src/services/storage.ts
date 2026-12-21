@@ -1,4 +1,7 @@
 import { get, set, del } from 'idb-keyval';
+import type { CustomProviderConfig } from './llm/types';
+
+export type { CustomProviderConfig };
 
 export interface TranscribedItem {
     id: string;
@@ -29,38 +32,57 @@ export interface AppSettings {
     xaiKey: string;
     proxyUrl: string;
     enableBarcodeScanning: boolean;
+    customProviders: CustomProviderConfig[];
 }
 
 const SETTINGS_KEY = 'slpat_settings';
 const HISTORY_KEY = 'slpat_history';
 
+export function getDefaultSettings(): AppSettings {
+    return {
+        openaiKey: '',
+        geminiKey: '',
+        anthropicKey: '',
+        xaiKey: '',
+        proxyUrl: import.meta.env.VITE_PROXY_URL || '',
+        enableBarcodeScanning: true,
+        customProviders: [],
+    };
+}
+
+function normalizeCustomProviders(raw: unknown): CustomProviderConfig[] {
+    if (!Array.isArray(raw)) return [];
+    return raw
+        .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
+        .map((item, idx) => ({
+            id: typeof item.id === 'string' && item.id.trim() ? item.id.trim().replace(/\//g, '-') : `custom-${idx + 1}`,
+            name: typeof item.name === 'string' ? item.name : `Custom Gateway ${idx + 1}`,
+            baseUrl: typeof item.baseUrl === 'string' ? item.baseUrl : '',
+            apiKey: typeof item.apiKey === 'string' ? item.apiKey : '',
+            models: Array.isArray(item.models)
+                ? item.models.filter((m): m is string => typeof m === 'string' && m.trim().length > 0).map(m => m.trim())
+                : [],
+            useProxy: Boolean(item.useProxy),
+        }));
+}
+
 export const StorageService = {
     getSettings: (): AppSettings => {
+        const defaults = getDefaultSettings();
         try {
             const data = localStorage.getItem(SETTINGS_KEY);
-            const defaults = {
-                openaiKey: '',
-                geminiKey: '',
-                anthropicKey: '',
-                xaiKey: '',
-                proxyUrl: import.meta.env.VITE_PROXY_URL || '',
-                enableBarcodeScanning: true
-            };
-
             if (!data) return defaults;
 
             const parsed = JSON.parse(data);
-            // Merge defaults to ensure new fields (like proxyUrl) are populated if missing in old data
-            return { ...defaults, ...parsed, proxyUrl: parsed.proxyUrl || defaults.proxyUrl };
-        } catch {
+            // Merge defaults to ensure new fields are populated if missing in old data
             return {
-                openaiKey: '',
-                geminiKey: '',
-                anthropicKey: '',
-                xaiKey: '',
-                proxyUrl: import.meta.env.VITE_PROXY_URL || '',
-                enableBarcodeScanning: true
+                ...defaults,
+                ...parsed,
+                proxyUrl: typeof parsed.proxyUrl === 'string' ? parsed.proxyUrl : defaults.proxyUrl,
+                customProviders: normalizeCustomProviders(parsed.customProviders),
             };
+        } catch {
+            return defaults;
         }
     },
 

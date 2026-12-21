@@ -12,7 +12,7 @@ import { Settings as SettingsIcon, History as HistoryIcon, Play, Github, Sun, Mo
 import { cn } from './utils/cn';
 import { useSettings } from './hooks/useSettings';
 import { useTheme } from './hooks/useTheme';
-import { LLMService } from './services/llm';
+import { LLMService, parseProviderModelRef } from './services/llm';
 import { BarcodeService } from './services/barcode';
 import { StorageService, type TranscribedItem } from './services/storage';
 import type { GBIFOccurrence } from './services/gbif';
@@ -77,17 +77,29 @@ function App() {
       return;
     }
 
-    // Check keys
-    const p1Key = (settings as any)[`${provider1}Key`];
-    if (!p1Key) {
-      setShowSettings(true);
-      alert(`Missing API Key for ${provider1}`);
+    const resolved1 = LLMService.resolveExecution(provider1, settings);
+    if (!resolved1.ok) {
+      if (resolved1.missingSettings) setShowSettings(true);
+      alert(resolved1.error);
       return;
     }
-    const p2Key = (settings as any)[`${provider2}Key`];
-    if (!p2Key && provider1 !== provider2) {
-      setShowSettings(true);
-      alert(`Missing API Key for ${provider2}`);
+
+    const resolved2 = LLMService.resolveExecution(provider2, settings);
+    if (!resolved2.ok) {
+      if (resolved2.missingSettings) setShowSettings(true);
+      alert(resolved2.error);
+      return;
+    }
+
+    const m1 = model1.trim() || resolved1.value.defaultModel;
+    if (!m1) {
+      alert(`Please select or enter a model ID for Step 1 (${resolved1.value.displayName}).`);
+      return;
+    }
+
+    const m2 = model2.trim() || resolved2.value.defaultModel;
+    if (!m2) {
+      alert(`Please select or enter a model ID for Step 2 (${resolved2.value.displayName}).`);
       return;
     }
 
@@ -97,6 +109,7 @@ function App() {
     setDetectedBarcodes([]);
 
     let currentPhase: 'transcription' | 'standardization' = 'transcription';
+    let scannedCodes: string[] = [];
 
     try {
       // Step 0: Scan Barcodes (Parallel with Step 1 start)
@@ -107,8 +120,8 @@ function App() {
           const input = imageFile || image;
           const fallback = imageFile ? image : undefined; // If input is raw file, fallback is processed image
 
-          const codes = await BarcodeService.scanImage(input, fallback);
-          setDetectedBarcodes(codes);
+          scannedCodes = await BarcodeService.scanImage(input, fallback);
+          setDetectedBarcodes(scannedCodes);
         } catch (err) {
           console.warn('Barcode scan failed:', err);
         }
@@ -117,20 +130,27 @@ function App() {
       // Step 1
       setStep(1);
       currentPhase = 'transcription';
-      const provider1Inst = LLMService.getProvider(provider1);
-      // Fallback model if empty
-      const m1 = model1 || (provider1 === 'openai' ? 'gpt-4o' : provider1 === 'gemini' ? 'gemini-1.5-flash' : provider1 === 'anthropic' ? 'claude-3-5-sonnet-20240620' : 'grok-vision-beta');
-
-      const r1 = await provider1Inst.generateTranscription(p1Key, m1, image, prompt1, settings.proxyUrl, { temperature: temp1 });
+      const r1 = await resolved1.value.provider.generateTranscription(
+        resolved1.value.apiKey,
+        m1,
+        image,
+        prompt1,
+        resolved1.value.proxyUrl,
+        { temperature: temp1 }
+      );
       setResult1(r1.text);
 
       // Step 2
       setStep(2);
       currentPhase = 'standardization';
-      const provider2Inst = LLMService.getProvider(provider2);
-      const m2 = model2 || (provider2 === 'openai' ? 'gpt-4o' : provider2 === 'gemini' ? 'gemini-1.5-flash' : provider2 === 'anthropic' ? 'claude-3-5-sonnet-20240620' : 'grok-vision-beta');
-
-      const r2 = await provider2Inst.standardizeText((settings as any)[`${provider2}Key`] || p1Key, m2, r1.text, prompt2, settings.proxyUrl, { temperature: temp2 });
+      const r2 = await resolved2.value.provider.standardizeText(
+        resolved2.value.apiKey,
+        m2,
+        r1.text,
+        prompt2,
+        resolved2.value.proxyUrl,
+        { temperature: temp2 }
+      );
       setResult2(r2.text);
 
       // Save History
@@ -147,7 +167,7 @@ function App() {
         provider2: `${provider2}/${m2}`,
         temp2,
         mode: 'single',
-        detectedCodes: detectedBarcodes
+        detectedCodes: scannedCodes
       };
       StorageService.addToHistory(item);
       setHistoryTrigger(prev => prev + 1);
@@ -156,8 +176,8 @@ function App() {
       console.error(e);
       // Determine context based on local variable phase
       const isStep1 = currentPhase === 'transcription';
-      const provider = isStep1 ? provider1 : provider2;
-      const model = isStep1 ? (model1 || 'gpt-4o') : (model2 || 'gpt-4o');
+      const provider = isStep1 ? resolved1.value.displayName : resolved2.value.displayName;
+      const model = isStep1 ? m1 : m2;
       const stage = currentPhase;
 
       setErrorState({
@@ -185,16 +205,16 @@ function App() {
     if (item.temp1 !== undefined) setTemp1(item.temp1);
     if (item.temp2 !== undefined) setTemp2(item.temp2);
 
-    // Restore Model Selection
+    // Restore Model Selection (split on first '/' to preserve model IDs containing '/')
     if (item.provider1) {
-      const [p, m] = item.provider1.split('/');
-      setProvider1(p);
-      setModel1(m);
+      const { provider, model } = parseProviderModelRef(item.provider1);
+      setProvider1(provider);
+      setModel1(model);
     }
     if (item.provider2) {
-      const [p, m] = item.provider2.split('/');
-      setProvider2(p);
-      setModel2(m);
+      const { provider, model } = parseProviderModelRef(item.provider2);
+      setProvider2(provider);
+      setModel2(model);
     }
   };
 

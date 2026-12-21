@@ -30,7 +30,7 @@ const server = http.createServer((req, res) => {
         res.writeHead(200, {
             'Access-Control-Allow-Origin': requestOrigin || '*',
             'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS, HEAD, PATCH',
-            'Access-Control-Allow-Headers': 'Authorization, Content-Type, x-api-key, anthropic-version, anthropic-dangerously-allow-browser',
+            'Access-Control-Allow-Headers': 'Authorization, Content-Type, x-api-key, anthropic-version, anthropic-dangerously-allow-browser, HTTP-Referer, X-Title',
             'Access-Control-Max-Age': '86400'
         });
         res.end();
@@ -48,27 +48,42 @@ const server = http.createServer((req, res) => {
         return;
     }
 
-    const targetUrl = new url.URL(reqUrl);
+    let targetUrl;
+    try {
+        targetUrl = new url.URL(reqUrl);
+    } catch {
+        res.writeHead(400);
+        res.end('Malformed target URL.');
+        return;
+    }
+
+    if (targetUrl.protocol !== 'http:' && targetUrl.protocol !== 'https:') {
+        res.writeHead(400);
+        res.end('Only http and https targets are supported.');
+        return;
+    }
+
+    const isHttps = targetUrl.protocol === 'https:';
+    const transport = isHttps ? https : http;
 
     const options = {
         hostname: targetUrl.hostname,
-        port: targetUrl.port || 443,
+        port: targetUrl.port || (isHttps ? 443 : 80),
         path: targetUrl.pathname + targetUrl.search,
         method: req.method,
         headers: {
             ...req.headers,
-            host: targetUrl.hostname
+            host: targetUrl.host
         },
         timeout: 300000 // 5 minutes static timeout
     };
 
     // Remove hop-by-hop headers
-    delete options.headers['host'];
     delete options.headers['origin'];
     delete options.headers['referer'];
 
     // Forward Request
-    const proxyReq = https.request(options, (proxyRes) => {
+    const proxyReq = transport.request(options, (proxyRes) => {
         // Forward Status
         const headers = { ...proxyRes.headers };
 
@@ -86,10 +101,16 @@ const server = http.createServer((req, res) => {
         proxyRes.pipe(res, { end: true });
     });
 
+    proxyReq.on('timeout', () => {
+        proxyReq.destroy(new Error('Upstream request timed out'));
+    });
+
     proxyReq.on('error', (e) => {
         console.error(e);
-        res.writeHead(502);
-        res.end('Bad Gateway: ' + e.message);
+        if (!res.headersSent) {
+            res.writeHead(502);
+            res.end('Bad Gateway: ' + e.message);
+        }
     });
 
     req.pipe(proxyReq, { end: true });

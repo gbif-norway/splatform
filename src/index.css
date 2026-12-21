@@ -48,6 +48,11 @@ body {
   overflow-x: hidden;
 }
 
+/* Validation styling only after user interaction */
+input:user-invalid {
+  border-color: rgb(var(--error));
+}
+
 /* Scrollbar styling */
 ::-webkit-scrollbar {
   width: 8px;

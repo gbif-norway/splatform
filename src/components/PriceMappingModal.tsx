@@ -3,7 +3,7 @@ import { useState, useEffect, useMemo } from 'react';
 import { Button, Input } from './ui-elements';
 import { Card } from './ui-misc';
 import { X, Save, Search } from 'lucide-react';
-import { PricingService } from '../services/llm/pricing';
+import { PricingService, FREE_LOCAL_PRICE_ALIAS } from '../services/llm/pricing';
 
 interface PriceMappingModalProps {
     unknownModelId: string;
@@ -64,11 +64,24 @@ export function PriceMappingModal({ unknownModelId, onSave, onClose }: PriceMapp
                     </div>
 
                     <div className="h-64 overflow-y-auto border border-border rounded-md bg-surface/50">
-                        {filteredModels.length === 0 ? (
-                            <div className="p-4 text-center text-foreground-muted text-sm">No models found.</div>
-                        ) : (
-                            <div className="divide-y divide-border">
-                                {filteredModels.map(model => (
+                        <div className="divide-y divide-border">
+                            <div
+                                onClick={() => setSelectedModel(FREE_LOCAL_PRICE_ALIAS)}
+                                className={`p-3 cursor-pointer text-sm flex justify-between items-center transition-colors ${selectedModel === FREE_LOCAL_PRICE_ALIAS ? 'bg-primary/10' : 'hover:bg-surface-hover'}`}
+                            >
+                                <div>
+                                    <div className="font-medium">Local / Free Model</div>
+                                    <div className="text-xs text-foreground-muted">Self-hosted or zero-cost gateway</div>
+                                </div>
+                                <div className="text-xs text-success text-right font-medium">
+                                    <div>In: $0.00</div>
+                                    <div>Out: $0.00</div>
+                                </div>
+                            </div>
+                            {filteredModels.length === 0 ? (
+                                <div className="p-4 text-center text-foreground-muted text-sm">No matching priced models found.</div>
+                            ) : (
+                                filteredModels.map(model => (
                                     <div
                                         key={model.id}
                                         onClick={() => setSelectedModel(model.id)}
@@ -83,9 +96,9 @@ export function PriceMappingModal({ unknownModelId, onSave, onClose }: PriceMapp
                                             <div>Out: ${model.output}</div>
                                         </div>
                                     </div>
-                                ))}
-                            </div>
-                        )}
+                                ))
+                            )}
+                        </div>
                     </div>
                 </div>
 
